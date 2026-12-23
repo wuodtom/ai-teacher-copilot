@@ -2,6 +2,8 @@
 // Receives a teacher's structured request, calls Claude Haiku 4.5, returns the generated content.
 // The API key lives in Vercel environment variables, never in the frontend.
 
+import { allowRequest, cleanBody } from './_lib/limit.js';
+
 export default async function handler(req, res) {
   // Only accept POST requests
   if (req.method !== 'POST') {
@@ -10,11 +12,13 @@ export default async function handler(req, res) {
 
   // Read the teacher's request from the frontend
   const { framework, mode, topic, year, subject, stage, keyConcept, globalContext,
-          prior, resources, qnum, qstyle, marks, len, learners, sname, tone, pedagogy } = req.body || {};
+          prior, resources, qnum, qstyle, marks, len, learners, sname, tone, pedagogy, teacherName } = cleanBody(req.body);
 
   if (!topic || !mode) {
     return res.status(400).json({ error: 'Missing topic or mode' });
   }
+
+  if (!(await allowRequest(req, res))) return;
 
   // Build the system prompt — this is where the "Head of Department" thinking lives
   const systemPrompt = `You are an experienced Head of Department and expert teacher.
@@ -56,7 +60,7 @@ ${learners ? `Specific focus learners: ${learners}.` : ''}
 Give classroom-ready, named strategies — not generic advice. Reference the framework's assessment language.`,
     parent: `Produce a warm, professional parent message of 4–6 sentences as <p> tags.
 Student: ${sname || 'the student'}. Tone: ${tone || 'warm and positive'}.
-Sign off as "Mr Okoth, ${subject} Teacher". ${framework === 'cambridge' ? 'Briefly mention the Cambridge framework context.' : 'Briefly mention MYP learning and ATL skills.'}
+Sign off as "${teacherName || '[Your name]'}, ${subject} Teacher", exactly as written. ${framework === 'cambridge' ? 'Briefly mention the Cambridge framework context.' : 'Briefly mention MYP learning and ATL skills.'}
 Offer one concrete next step for home support.`
   };
 

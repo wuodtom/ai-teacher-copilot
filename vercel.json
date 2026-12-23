@@ -1,0 +1,6 @@
+{
+  "functions": {
+    "api/generate.js": { "maxDuration": 60 },
+    "api/fill-template.js": { "maxDuration": 60, "includeFiles": "api/_templates/**" }
+  }
+}

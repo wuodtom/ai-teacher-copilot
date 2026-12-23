@@ -42,6 +42,9 @@
   .secnote{font-family:'Fraunces',serif;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--teal);margin:4px 0 12px;}
   .go{font-family:'Fraunces',serif;font-size:16px;font-weight:600;background:var(--accent);color:#fff;border:none;border-radius:9px;padding:13px 28px;cursor:pointer;margin-top:4px;transition:transform .12s,background .15s;}
   .go:hover{background:#9a330a;transform:translateY(-1px);}
+  .go.alt{background:var(--teal);margin-left:8px;}
+  .go.alt:hover{background:#0a4545;}
+  @media (max-width:560px){.go{width:100%;}.go.alt{margin:10px 0 0;}}
   .go:disabled{opacity:.6;cursor:wait;transform:none;}
   .out{margin-top:28px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:32px;box-shadow:var(--shadow);display:none;}
   .out.show{display:block;animation:rise .4s ease;}
@@ -153,6 +156,8 @@
       </div>
     </div>
     <button class="go" id="go">Generate with AI</button>
+    <button class="go alt" id="goDocx">Download in Word template</button>
+    <p class="err" id="docxMsg" role="status"></p>
   </div>
 
   <div class="out" id="out"></div>
@@ -182,14 +187,29 @@
     if(mode==='rubric')return `<div class="row">
       <div class="field"><label>Total marks <span class="opt">(optional)</span></label><input id="marks" placeholder="e.g. 20"></div>
       <div class="field"><label>Lesson length <span class="opt">(optional)</span></label><input id="len" placeholder="e.g. 50 minutes"></div></div>`;
-    if(mode==='lesson')return `<div class="field"><label>Lesson length <span class="opt">(optional)</span></label><input id="len" placeholder="e.g. 50 minutes"></div>`;
+    if(mode==='lesson')return `<div class="row">
+      <div class="field"><label for="len">Lesson length <span class="opt">(optional)</span></label><input id="len" placeholder="e.g. 50 minutes"></div>
+      <div class="field"><label for="tname">Your name <span class="opt">(Word version)</span></label><input id="tname" maxlength="100" placeholder="e.g. Ms Rahman"></div></div>
+      <div class="row">
+      <div class="field"><label for="term">Term and week <span class="opt">(Word version)</span></label><div class="row"><select id="term" aria-label="Term"><option>TERM 1</option><option>TERM 2</option><option>TERM 3</option></select><input id="week" aria-label="Week" inputmode="numeric" placeholder="Week"></div></div>
+      <div class="field"><label for="lessonNo">Lesson of unit <span class="opt">(Word version)</span></label><input id="lessonNo" placeholder="e.g. 3/5"></div></div>`;
     if(mode==='differentiation')return `<div class="field"><label>Which learners to focus on? <span class="opt">(optional)</span></label><input id="learners" placeholder="e.g. EAL newcomers, two SEN, three high-ability"></div>`;
-    if(mode==='parent')return `<div class="row">
+    if(mode==='parent')return `<div class="field"><label for="tname">Your name <span class="opt">(signs the message)</span></label><input id="tname" maxlength="100" placeholder="e.g. Ms Rahman"></div><div class="row">
       <div class="field"><label>Student first name <span class="opt">(optional)</span></label><input id="sname" placeholder="e.g. Amira"></div>
       <div class="field"><label>Tone</label><select id="tone"><option selected>Warm & positive</option><option>Warm but raising a concern</option><option>Formal</option></select></div></div>`;
     return '';
   }
-  function renderDynamic(){document.getElementById('dynamic').innerHTML=dynamicFields();}
+  let teacherName='';
+  try{teacherName=localStorage.getItem('teacherName')||'';}catch(e){}
+  function renderDynamic(){
+    document.getElementById('dynamic').innerHTML=dynamicFields();
+    document.getElementById('goDocx').style.display=mode==='lesson'?'':'none';
+    const t=document.getElementById('tname');
+    if(t){
+      t.value=teacherName;
+      t.oninput=()=>{teacherName=t.value.trim();try{localStorage.setItem('teacherName',teacherName);}catch(e){}};
+    }
+  }
   renderDynamic();
 
   document.getElementById('seg').querySelectorAll('button').forEach(b=>{
@@ -231,7 +251,7 @@
       stage:val('cambStage'),keyConcept:val('mypConcept'),globalContext:val('mypContext'),
       prior:val('prior'),resources:val('resources'),pedagogy:ped,
       qnum:val('qnum'),qstyle:val('qstyle'),marks:val('marks'),len:val('len'),
-      learners:val('learners'),sname:val('sname'),tone:val('tone')
+      learners:val('learners'),sname:val('sname'),tone:val('tone'),teacherName
     };
     const out=document.getElementById('out');
     const btn=document.getElementById('go');
@@ -262,6 +282,31 @@
     }
     btn.disabled=false;btn.textContent='Generate with AI';
     out.scrollIntoView({behavior:'smooth',block:'start'});
+  };
+
+  document.getElementById('goDocx').onclick=async()=>{
+    const topic=val('topic');
+    if(!topic){document.getElementById('topic').focus();return;}
+    const btn=document.getElementById('goDocx'),msg=document.getElementById('docxMsg');
+    const lessonNo=val('lessonNo');
+    const payload={
+      framework:fw,topic,pedagogy:ped,teacherName,
+      year:val('year'),subject:val('subject'),stage:val('cambStage'),
+      term:val('term'),week:val('week'),lessonOfUnit:lessonNo?'LESSON '+lessonNo.replace(/^lesson\s*/i,''):'',
+      prior:val('prior'),resources:val('resources')
+    };
+    msg.textContent='';btn.disabled=true;btn.textContent='Filling template…';
+    try{
+      const res=await fetch('/api/fill-template',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(!res.ok){const e=await res.json().catch(()=>({}));throw new Error(e.error||('HTTP '+res.status));}
+      const url=URL.createObjectURL(await res.blob());
+      const a=document.createElement('a');
+      a.href=url;a.download='LessonPlan_'+topic.replace(/[^a-z0-9]+/gi,'_').slice(0,40)+'.docx';
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),10000);
+      msg.textContent='Your Word lesson plan has been downloaded.';
+    }catch(err){msg.textContent='Something went wrong: '+err.message+'.';}
+    btn.disabled=false;btn.textContent='Download in Word template';
   };
 </script>
 </body>

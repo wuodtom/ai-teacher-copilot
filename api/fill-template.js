@@ -4,8 +4,10 @@
 import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
+import { allowRequest, cleanBody } from './_lib/limit.js';
 
-export const config = { api: { bodyParser: { sizeLimit: '8mb' } } };
+// Attached files make a request far more expensive, and the page does not offer them yet.
+const ALLOW_ATTACHMENTS = false;
 
 const RESOURCE_OPTIONS = ['Worksheet','Smart Board','Data Show','Presentations','Manipulative','Photo and cards','Video','Other'];
 const STRATEGY_OPTIONS = ['Discussion','Problem Solving','Cooperative Learning','Direct Teaching','Photo','Hands on Activity','Modelling','learning Station','Other','Role Play','Brainstorming','Software'];
@@ -25,10 +27,12 @@ export default async function handler(req, res) {
 
   const {
     topic, year, subject, term, week, lessonOfUnit, teacherName,
-    framework, stage, pedagogy, prior, resources,
-    resourceFile
-  } = req.body || {};
+    framework, stage, pedagogy, prior, resources
+  } = cleanBody(req.body);
+  const resourceFile = ALLOW_ATTACHMENTS ? req.body?.resourceFile : null;
   if (!topic) return res.status(400).json({ error: 'Missing topic' });
+
+  if (!(await allowRequest(req, res))) return;
 
   // --- Build AI prompt ---
   const system = `You are an experienced Head of Department writing a structured lesson plan to be inserted into a school's existing Word template.
@@ -79,7 +83,7 @@ ${resourceFile ? `A supporting resource is attached — use it to inform the les
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'x-api-key':process.env.ANTHROPIC_API_KEY, 'anthropic-version':'2023-06-01' },
       body: JSON.stringify({
-        model:'claude-haiku-4-5', max_tokens:2500, system,
+        model:'claude-haiku-4-5', max_tokens:4000, system,
         messages:[{ role:'user', content:userContent }]
       })
     });
@@ -99,7 +103,7 @@ ${resourceFile ? `A supporting resource is attached — use it to inform the les
   // --- Load template & fill ---
   let templateBytes;
   try {
-    templateBytes = fs.readFileSync(path.join(process.cwd(),'templates','alpha-cambridge.docx'));
+    templateBytes = fs.readFileSync(path.join(process.cwd(),'api','_templates','alpha-cambridge.docx'));
   } catch (err) {
     console.error('Template missing:', err);
     return res.status(500).json({ error:'Template file not found on server' });
@@ -108,7 +112,7 @@ ${resourceFile ? `A supporting resource is attached — use it to inform the les
   let docxBuffer;
   try {
     docxBuffer = await fillTemplate(templateBytes, plan, {
-      teacherName: teacherName || 'Mr. Dickens',
+      teacherName: teacherName || '',
       year, term, week, subject, lessonOfUnit
     });
   } catch (err) {
@@ -214,10 +218,9 @@ async function fillTemplate(templateBytes, plan, meta) {
     if (rr) {
       const cells = topLevelCellsInRow(xml, rr.start, rr.end);
       if (cells.length >= 2) {
+        // Right to left, so the earlier cell's position stays valid.
         xml = setCellText(xml, cells[1].start, cells[1].end, meta.lessonOfUnit || 'LESSON 1/4');
-        const rr2 = rowRange(xml, meta.lessonOfUnit || 'LESSON 1/4');
-        const c2 = rr2 ? topLevelCellsInRow(xml, rr2.start, rr2.end) : null;
-        if (c2 && c2.length >= 1) xml = setCellText(xml, c2[0].start, c2[0].end, plan.lessonTopic || '');
+        xml = setCellText(xml, cells[0].start, cells[0].end, plan.lessonTopic || '');
       }
     }
   }
@@ -303,21 +306,10 @@ async function fillTemplate(templateBytes, plan, meta) {
     if (rr) {
       const cells = topLevelCellsInRow(xml, rr.start, rr.end);
       if (cells.length >= 3) {
+        // Right to left, so the earlier cells' positions stay valid.
         xml = setCellText(xml, cells[2].start, cells[2].end, plan.nationalValue || '');
-        const valAnchor = plan.nationalValue ? plan.nationalValue.slice(0, 12).replace(/^"/,'') : 'name, style';
-        const rrA = rowRange(xml, valAnchor);
-        if (rrA) {
-          const c = topLevelCellsInRow(xml, rrA.start, rrA.end);
-          if (c.length >= 3) {
-            xml = setCellText(xml, c[1].start, c[1].end, plan.integration || '');
-            const integAnchor = plan.integration ? plan.integration.slice(0, 10) : 'Social';
-            const rrB = rowRange(xml, integAnchor);
-            if (rrB) {
-              const c2 = topLevelCellsInRow(xml, rrB.start, rrB.end);
-              if (c2.length >= 3) xml = setCellText(xml, c2[0].start, c2[0].end, plan.selfReflection || '');
-            }
-          }
-        }
+        xml = setCellText(xml, cells[1].start, cells[1].end, plan.integration || '');
+        xml = setCellText(xml, cells[0].start, cells[0].end, plan.selfReflection || '');
       }
     }
   }
